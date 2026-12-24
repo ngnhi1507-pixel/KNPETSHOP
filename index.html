@@ -425,7 +425,12 @@
 
         <!-- Tài khoản & Đăng xuất -->
         <div class="p-4 border-t border-line/80 space-y-3">
-          <div class="flex items-center gap-3 px-2">
+          <button
+            type="button"
+            onclick="openProfileModal()"
+            title="Bấm để đổi tên hiển thị hoặc mật khẩu"
+            class="w-full flex items-center gap-3 p-2 rounded-2xl hover:bg-blush/70 transition-colors text-left group"
+          >
             <div
               id="sidebar-user-avatar"
               class="w-9 h-9 rounded-full bg-accentBlueSoft text-accentBlueDark font-bold text-sm flex items-center justify-center shrink-0"
@@ -436,7 +441,8 @@
               <p id="sidebar-user-name" class="text-sm font-semibold text-ink truncate">Quản trị viên</p>
               <p id="sidebar-user-role" class="text-xs text-muted truncate">Quản trị viên</p>
             </div>
-          </div>
+            <i data-lucide="chevron-right" class="w-4 h-4 text-muted/60 group-hover:text-brand shrink-0 transition-colors"></i>
+          </button>
           <button
             type="button"
             onclick="handleLogout()"
@@ -2130,6 +2136,40 @@
         }
       }
 
+      // Chèn hoặc cập nhật theo ID để tránh nhân đôi dòng khi Firestore onSnapshot bắn về cùng lúc với setDoc
+      function upsertStateItem(arr, item, prepend = false) {
+        if (!Array.isArray(arr) || !item || !item.id) return;
+        const idx = arr.findIndex((x) => x.id === item.id);
+        if (idx >= 0) {
+          arr[idx] = { ...arr[idx], ...item };
+        } else if (prepend) {
+          arr.unshift(item);
+        } else {
+          arr.push(item);
+        }
+      }
+
+      // Khóa chống bấm đúp (double-click / Enter 2 lần) tạo 2 bản ghi trùng khi mạng chậm
+      const checkoutInFlight = new Set();
+      let formSubmitLocked = false;
+
+      async function runWithSubmitLock(event, fn) {
+        if (formSubmitLocked) return;
+        formSubmitLocked = true;
+        const form = event?.target;
+        const btn =
+          event?.submitter ||
+          (form && typeof form.querySelector === 'function' ? form.querySelector('button[type="submit"]') : null);
+        const prevDisabled = btn ? btn.disabled : false;
+        if (btn) btn.disabled = true;
+        try {
+          return await fn();
+        } finally {
+          if (btn && btn.isConnected) btn.disabled = prevDisabled;
+          formSubmitLocked = false;
+        }
+      }
+
       function applyCollectionDocsToState(col, docs) {
         if (col === 'users') {
           state.users = docs;
@@ -2630,7 +2670,7 @@
             (uname === 'admin' && username === 'quản trị viên');
           const isPassMatch =
             u.passwordHash === hash ||
-            (uname === 'admin' && password === 'quản trị viên');
+            (uname === 'admin' && !u.passwordChanged && password === 'quản trị viên');
           return isUserMatch && isPassMatch;
         });
 
@@ -2658,6 +2698,185 @@
         document.getElementById('auth-alert').hidden = true;
         refreshIcons();
         showToast('Đã đăng xuất khỏi phiên làm việc.', 'info');
+      }
+
+      function showProfileAlert(msg) {
+        const el = document.getElementById('pf-alert');
+        if (!el) return;
+        el.textContent = msg;
+        el.hidden = !msg;
+      }
+
+      function openProfileModal() {
+        const u = state.currentUser;
+        if (!u) return;
+        toggleMobileSidebar(false);
+        const displayName = u.displayName || u.username || '';
+        const initial = displayName.trim().charAt(0).toUpperCase() || 'U';
+        const html = `
+          <form onsubmit="saveProfileChanges(event)" class="space-y-4">
+            <div class="p-3.5 rounded-2xl bg-cream border border-line/80 flex items-center gap-3">
+              <div class="w-11 h-11 rounded-full bg-accentBlueSoft text-accentBlueDark font-bold text-base flex items-center justify-center shrink-0">
+                ${escapeHtml(initial)}
+              </div>
+              <div class="min-w-0">
+                <p class="text-sm font-bold text-ink truncate">${escapeHtml(displayName)}</p>
+                <p class="text-xs text-muted truncate">${escapeHtml(u.username || '')} • ${escapeHtml(u.role || 'Nhân viên')}</p>
+              </div>
+            </div>
+
+            <div id="pf-alert" class="px-3.5 py-2.5 rounded-2xl text-xs font-medium bg-expenseSoft text-expenseDark border border-orange-200/70" hidden></div>
+
+            <div>
+              <label for="pf-display-name" class="block text-xs font-semibold text-ink mb-1">Tên hiển thị</label>
+              <input
+                id="pf-display-name"
+                type="text"
+                required
+                maxlength="60"
+                value="${escapeHtml(displayName)}"
+                placeholder="Nhập tên hiển thị"
+                class="w-full h-11 px-4 rounded-2xl border border-line bg-cream/60 text-sm text-ink focus:bg-white focus:border-brand"
+              />
+            </div>
+
+            <div class="pt-3 border-t border-line/80 space-y-3">
+              <p class="text-xs font-semibold text-muted">Đổi mật khẩu (bỏ trống nếu chỉ muốn đổi tên)</p>
+              <div>
+                <label for="pf-current-pass" class="block text-xs font-medium text-ink mb-1">Mật khẩu hiện tại</label>
+                <div class="relative">
+                  <input
+                    id="pf-current-pass"
+                    type="password"
+                    autocomplete="current-password"
+                    placeholder="Nhập mật khẩu hiện tại"
+                    class="w-full h-10 pl-4 pr-11 rounded-2xl border border-line bg-cream/60 text-sm focus:bg-white focus:border-brand"
+                  />
+                  <button
+                    type="button"
+                    onclick="togglePasswordVisibility('pf-current-pass', this)"
+                    aria-label="Hiện hoặc ẩn mật khẩu"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-blush"
+                  >
+                    <i data-lucide="eye" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="pf-new-pass" class="block text-xs font-medium text-ink mb-1">Mật khẩu mới</label>
+                  <div class="relative">
+                    <input
+                      id="pf-new-pass"
+                      type="password"
+                      autocomplete="new-password"
+                      placeholder="Ít nhất 4 ký tự"
+                      class="w-full h-10 pl-4 pr-10 rounded-2xl border border-line bg-cream/60 text-sm focus:bg-white focus:border-brand"
+                    />
+                    <button
+                      type="button"
+                      onclick="togglePasswordVisibility('pf-new-pass', this)"
+                      aria-label="Hiện hoặc ẩn mật khẩu"
+                      class="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-blush"
+                    >
+                      <i data-lucide="eye" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label for="pf-confirm-pass" class="block text-xs font-medium text-ink mb-1">Nhập lại mật khẩu mới</label>
+                  <div class="relative">
+                    <input
+                      id="pf-confirm-pass"
+                      type="password"
+                      autocomplete="new-password"
+                      placeholder="Xác nhận mật khẩu"
+                      class="w-full h-10 pl-4 pr-10 rounded-2xl border border-line bg-cream/60 text-sm focus:bg-white focus:border-brand"
+                    />
+                    <button
+                      type="button"
+                      onclick="togglePasswordVisibility('pf-confirm-pass', this)"
+                      aria-label="Hiện hoặc ẩn mật khẩu"
+                      class="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-muted hover:text-ink hover:bg-blush"
+                    >
+                      <i data-lucide="eye" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="h-10 px-4 rounded-2xl border border-line text-sm font-semibold text-muted hover:bg-blush">Hủy</button>
+              <button type="submit" class="h-10 px-5 rounded-2xl bg-brand hover:bg-brandHover text-white text-sm font-semibold">Lưu thay đổi</button>
+            </div>
+          </form>
+        `;
+        openModal('Thông tin tài khoản', html);
+      }
+
+      async function saveProfileChanges(event) {
+        event.preventDefault();
+        const u = state.currentUser;
+        if (!u) return;
+
+        const displayName = (document.getElementById('pf-display-name')?.value || '').trim();
+        const currentPass = document.getElementById('pf-current-pass')?.value || '';
+        const newPass = document.getElementById('pf-new-pass')?.value || '';
+        const confirmPass = document.getElementById('pf-confirm-pass')?.value || '';
+
+        if (!displayName) {
+          showProfileAlert('Vui lòng nhập tên hiển thị.');
+          return;
+        }
+
+        const wantChangePassword = Boolean(currentPass || newPass || confirmPass);
+        const patch = {
+          displayName,
+          updatedAt: new Date().toISOString(),
+        };
+
+        if (wantChangePassword) {
+          if (!currentPass || !newPass || !confirmPass) {
+            showProfileAlert('Vui lòng nhập đầy đủ mật khẩu hiện tại, mật khẩu mới và xác nhận mật khẩu.');
+            return;
+          }
+          const uname = (u.username || '').toLowerCase();
+          const currentHash = await hashPassword(currentPass);
+          const isOldValid =
+            u.passwordHash === currentHash ||
+            (uname === 'admin' && !u.passwordChanged && currentPass === 'quản trị viên');
+          if (!isOldValid) {
+            showProfileAlert('Mật khẩu hiện tại chưa chính xác.');
+            return;
+          }
+          if (newPass.length < 4) {
+            showProfileAlert('Mật khẩu mới cần có ít nhất 4 ký tự.');
+            return;
+          }
+          if (newPass !== confirmPass) {
+            showProfileAlert('Mật khẩu mới nhập lại không khớp.');
+            return;
+          }
+          patch.passwordHash = await hashPassword(newPass);
+          patch.passwordChanged = true;
+        }
+
+        const updated = await DB.updateDoc('users', u.id, patch);
+        const mergedUser = updated ? { ...u, ...updated } : { ...u, ...patch };
+        state.currentUser = mergedUser;
+        const idx = state.users.findIndex((x) => x.id === u.id);
+        if (idx >= 0) state.users[idx] = mergedUser;
+
+        updateChromeLabels();
+        if (state.currentView === 'settings') renderSettingsView(true);
+        closeModal();
+        showNoticeModal(
+          wantChangePassword
+            ? `Đã cập nhật tên hiển thị "${displayName}" và đổi mật khẩu thành công!`
+            : `Đã cập nhật tên hiển thị thành "${displayName}"!`,
+          'success'
+        );
       }
 
       function enterAppShell() {
@@ -3459,7 +3678,7 @@
                 createdBy: actor,
                 createdAt: now,
               });
-              state.stockLogs.unshift(logDoc);
+              upsertStateItem(state.stockLogs, logDoc, true);
             }
           }
         }
@@ -3763,6 +3982,7 @@
 
       async function saveFinanceEntry(event, editId) {
         event.preventDefault();
+        return runWithSubmitLock(event, async () => {
         const type = document.getElementById('fm-type').value;
         const category = document.getElementById('fm-category').value;
         const dateKey = isoToDateKey(document.getElementById('fm-date').value);
@@ -3852,7 +4072,7 @@
           createdAt: now,
           updatedAt: now,
         });
-        state.entries.unshift(newEntry);
+        upsertStateItem(state.entries, newEntry, true);
         sortEntries();
 
         // Nếu bán sản phẩm: tự trừ tồn kho + ghi nhật ký kho
@@ -3881,7 +4101,7 @@
             createdBy: actor,
             createdAt: now,
           });
-          state.stockLogs.unshift(logDoc);
+          upsertStateItem(state.stockLogs, logDoc, true);
         }
 
         await syncDailySummary(dateKey);
@@ -3892,6 +4112,7 @@
             ? `Đã lưu phiếu thu và trừ ${qty} ${productToUpdate.unit || 'sp'} tồn kho!`
             : 'Đã lưu phiếu và đồng bộ tổng hợp ngày!'
         );
+        });
       }
 
       function confirmDeleteEntry(entryId) {
@@ -3933,7 +4154,7 @@
                   createdBy: state.currentUser?.displayName || 'Admin',
                   createdAt: now,
                 });
-                state.stockLogs.unshift(logDoc);
+                upsertStateItem(state.stockLogs, logDoc, true);
               }
             }
 
@@ -4269,6 +4490,7 @@
 
       async function saveProduct(event, editId) {
         event.preventDefault();
+        return runWithSubmitLock(event, async () => {
         const now = new Date().toISOString();
         const actor = state.currentUser?.displayName || 'Admin';
         const data = {
@@ -4307,14 +4529,14 @@
               createdBy: actor,
               createdAt: now,
             });
-            state.stockLogs.unshift(logDoc);
+            upsertStateItem(state.stockLogs, logDoc, true);
           }
           showToast('Đã cập nhật thông tin sản phẩm.');
         } else {
           const id = genId('prd');
           const created = await DB.setDoc('products_catalog', id, { ...data, createdAt: now });
-          state.products.push(created);
-          state.products.sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+          upsertStateItem(state.products, created, false);
+          state.products.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'vi'));
 
           if (data.stockQty > 0) {
             const logDoc = await DB.setDoc('products_stock_logs', genId('log'), {
@@ -4332,12 +4554,13 @@
               createdBy: actor,
               createdAt: now,
             });
-            state.stockLogs.unshift(logDoc);
+            upsertStateItem(state.stockLogs, logDoc, true);
           }
           showToast('Đã thêm sản phẩm mới!');
         }
         closeModal();
         refreshActiveViews();
+        });
       }
 
       function openRestockModal(productId) {
@@ -4389,6 +4612,7 @@
 
       async function submitRestock(event, productId) {
         event.preventDefault();
+        return runWithSubmitLock(event, async () => {
         const prod = state.products.find((p) => p.id === productId);
         if (!prod) return;
         const qty = Math.max(1, Number(document.getElementById('rs-qty').value) || 0);
@@ -4426,7 +4650,7 @@
             createdAt: now,
             updatedAt: now,
           });
-          state.entries.unshift(expEntry);
+          upsertStateItem(state.entries, expEntry, true);
           await syncDailySummary(dateKey);
         }
 
@@ -4445,11 +4669,12 @@
           createdBy: actor,
           createdAt: now,
         });
-        state.stockLogs.unshift(logDoc);
+        upsertStateItem(state.stockLogs, logDoc, true);
 
         closeModal();
         refreshActiveViews();
         showToast(`Đã nhập thêm ${qty} ${prod.unit || 'sp'} cho "${prod.name}".`);
+        });
       }
 
       function confirmDeleteProduct(productId) {
@@ -4897,6 +5122,7 @@
 
       async function saveService(event, editId) {
         event.preventDefault();
+        return runWithSubmitLock(event, async () => {
         const now = new Date().toISOString();
         const data = {
           name: document.getElementById('sm-name').value.trim(),
@@ -4914,12 +5140,13 @@
           showToast('Đã cập nhật gói dịch vụ.');
         } else {
           const created = await DB.setDoc('services_catalog', genId('svc'), { ...data, createdAt: now });
-          state.services.push(created);
-          state.services.sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+          upsertStateItem(state.services, created, false);
+          state.services.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'vi'));
           showToast('Đã thêm gói dịch vụ mới!');
         }
         closeModal();
         refreshActiveViews();
+        });
       }
 
       function confirmDeleteService(serviceId) {
@@ -5019,6 +5246,7 @@
 
       async function saveBooking(event, editId) {
         event.preventDefault();
+        return runWithSubmitLock(event, async () => {
         const serviceId = document.getElementById('bm-service').value;
         const svc = state.services.find((s) => s.id === serviceId);
         const now = new Date().toISOString();
@@ -5047,11 +5275,12 @@
             createdBy: state.currentUser?.displayName || 'Admin',
             createdAt: now,
           });
-          state.bookings.unshift(created);
+          upsertStateItem(state.bookings, created, true);
           showToast('Đã thêm lịch hẹn dịch vụ!');
         }
         closeModal();
         refreshActiveViews();
+        });
       }
 
       async function updateBookingStatus(bookingId, status) {
@@ -5067,39 +5296,45 @@
       }
 
       async function checkoutBooking(bookingId) {
+        if (checkoutInFlight.has(bookingId)) return;
         const b = state.bookings.find((x) => x.id === bookingId);
         if (!b || b.financeEntryId) return;
-        const now = new Date().toISOString();
-        const actor = state.currentUser?.displayName || 'Admin';
+        checkoutInFlight.add(bookingId);
+        try {
+          const now = new Date().toISOString();
+          const actor = state.currentUser?.displayName || 'Admin';
 
-        const entryId = genId('ent');
-        const entry = await DB.setDoc('finance_entries', entryId, {
-          type: 'income',
-          category: 'service',
-          refId: b.serviceId || bookingId,
-          refName: b.serviceName,
-          qty: 1,
-          amount: Number(b.price) || 0,
-          paymentMethod: 'Chuyển khoản',
-          note: `${b.petName} — ${b.ownerName}`,
-          dateKey: b.dateKey || toDateKey(),
-          createdBy: actor,
-          createdAt: now,
-          updatedAt: now,
-        });
-        state.entries.unshift(entry);
-        sortEntries();
+          const entryId = genId('ent');
+          const entry = await DB.setDoc('finance_entries', entryId, {
+            type: 'income',
+            category: 'service',
+            refId: b.serviceId || bookingId,
+            refName: b.serviceName,
+            qty: 1,
+            amount: Number(b.price) || 0,
+            paymentMethod: 'Chuyển khoản',
+            note: `${b.petName} — ${b.ownerName}`,
+            dateKey: b.dateKey || toDateKey(),
+            createdBy: actor,
+            createdAt: now,
+            updatedAt: now,
+          });
+          upsertStateItem(state.entries, entry, true);
+          sortEntries();
 
-        const updatedBk = await DB.updateDoc('service_bookings', bookingId, {
-          status: 'completed',
-          financeEntryId: entryId,
-          updatedAt: now,
-        });
-        Object.assign(b, updatedBk);
+          const updatedBk = await DB.updateDoc('service_bookings', bookingId, {
+            status: 'completed',
+            financeEntryId: entryId,
+            updatedAt: now,
+          });
+          Object.assign(b, updatedBk);
 
-        await syncDailySummary(entry.dateKey);
-        refreshActiveViews();
-        showToast(`Đã chốt thu ${formatMoney(entry.amount)} cho ${b.petName}!`);
+          await syncDailySummary(entry.dateKey);
+          refreshActiveViews();
+          showToast(`Đã chốt thu ${formatMoney(entry.amount)} cho ${b.petName}!`);
+        } finally {
+          checkoutInFlight.delete(bookingId);
+        }
       }
 
       function confirmDeleteBooking(bookingId) {
@@ -5439,6 +5674,7 @@
 
       async function saveNewUser(event) {
         event.preventDefault();
+        return runWithSubmitLock(event, async () => {
         if (!canAccessSettings()) {
           showToast('Chỉ tài khoản quản trị gốc mới được thêm người dùng.', 'error');
           return;
@@ -5458,10 +5694,11 @@
           createdAt: new Date().toISOString(),
           lastLogin: null,
         });
-        state.users.push(doc);
+        upsertStateItem(state.users, doc, false);
         closeModal();
         renderSettingsView();
         showToast('Đã tạo tài khoản nhân sự mới.');
+        });
       }
 
       function confirmDeleteUser(userId) {
