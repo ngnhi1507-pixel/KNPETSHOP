@@ -15,6 +15,39 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta id="app-apple-title" name="apple-mobile-web-app-title" content="KN PET &amp; SPA" />
+    <meta name="theme-color" content="#FFF7FA" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('knpet_branding_cache');
+          if (!raw) return;
+          var cache = JSON.parse(raw);
+          var icon = cache && (cache.faviconUrl || cache.logoUrl || '');
+          if (icon && /^(https?:\/\/|data:image\/[a-zA-Z0-9.+-]+;base64,)/i.test(icon)) {
+            [
+              { id: 'app-favicon', rel: 'icon', sizes: '' },
+              { id: 'app-shortcut-icon', rel: 'shortcut icon', sizes: '' },
+              { id: 'app-apple-touch-icon', rel: 'apple-touch-icon', sizes: '180x180' },
+            ].forEach(function (spec) {
+              var l = document.getElementById(spec.id) || document.createElement('link');
+              l.id = spec.id;
+              l.rel = spec.rel;
+              if (spec.sizes) l.setAttribute('sizes', spec.sizes);
+              l.href = icon;
+              if (!l.parentNode) document.head.appendChild(l);
+            });
+          }
+          if (cache && cache.shopName) {
+            var metaTitle = document.getElementById('app-apple-title');
+            if (metaTitle) metaTitle.setAttribute('content', cache.shopName);
+          }
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- Fonts: Plus Jakarta Sans (hỗ trợ đầy đủ dấu tiếng Việt, nét mềm mại hiện đại) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -1531,8 +1564,8 @@
                         <i id="pref-favicon-placeholder" data-lucide="paw-print" class="w-4 h-4 text-brand/70"></i>
                       </div>
                       <div class="min-w-0">
-                        <p class="text-xs font-semibold text-ink">Xem trước tab trình duyệt</p>
-                        <p id="pref-favicon-status" class="text-[11px] text-muted truncate">Đang dùng mặc định của trình duyệt.</p>
+                        <p class="text-xs font-semibold text-ink">Xem trước tab &amp; shortcut iOS / Android</p>
+                        <p id="pref-favicon-status" class="text-[11px] text-muted truncate">Để trống sẽ tự lấy Logo ứng dụng làm icon shortcut.</p>
                       </div>
                     </div>
                   </div>
@@ -2944,26 +2977,46 @@
         applyLogoElement('sidebar-logo-box', 'sidebar-logo-img', 'sidebar-logo-fallback', '');
       }
 
+      function setHeadIconLink(id, rel, href, sizes = '') {
+        const existing = document.getElementById(id);
+        if (href) {
+          const link = existing || document.createElement('link');
+          link.id = id;
+          link.rel = rel;
+          if (sizes) link.setAttribute('sizes', sizes);
+          link.href = href;
+          if (!existing) document.head.appendChild(link);
+        } else if (existing) {
+          existing.remove();
+        }
+      }
+
       function applyBrandingMedia() {
         const logoUrl = sanitizeImageUrl(state.prefs?.logoUrl || '') || '';
         const faviconUrl = sanitizeImageUrl(state.prefs?.faviconUrl || '') || '';
         const loginBgUrl = sanitizeImageUrl(state.prefs?.loginBgUrl || '') || '';
+        const shopName = state.prefs?.shopName || 'KN PET & SPA';
+        const shortcutIconUrl = faviconUrl || logoUrl;
 
         // 0. Logo ứng dụng (trang đăng nhập & trong app)
         applyLogoElement('auth-logo-box', 'auth-logo-img', 'auth-logo-fallback', logoUrl);
         applyLogoElement('sidebar-logo-box', 'sidebar-logo-img', 'sidebar-logo-fallback', logoUrl);
 
-        // 1. Favicon trình duyệt
-        const existingFav = document.getElementById('app-favicon');
-        if (faviconUrl) {
-          const link = existingFav || document.createElement('link');
-          link.id = 'app-favicon';
-          link.rel = 'icon';
-          link.href = faviconUrl;
-          if (!existingFav) document.head.appendChild(link);
-        } else if (existingFav) {
-          existingFav.remove();
-        }
+        // 1. Favicon trình duyệt & shortcut màn hình chính (iOS apple-touch-icon + Android)
+        setHeadIconLink('app-favicon', 'icon', shortcutIconUrl);
+        setHeadIconLink('app-shortcut-icon', 'shortcut icon', shortcutIconUrl);
+        setHeadIconLink('app-apple-touch-icon', 'apple-touch-icon', shortcutIconUrl, '180x180');
+
+        const appleTitleMeta = document.getElementById('app-apple-title');
+        if (appleTitleMeta) appleTitleMeta.setAttribute('content', shopName);
+
+        // Lưu cache nhỏ trên máy để lần mở sau iOS/trình duyệt nhận ngay apple-touch-icon trước khi Firestore tải xong
+        try {
+          localStorage.setItem(
+            'knpet_branding_cache',
+            JSON.stringify({ logoUrl, faviconUrl, shopName })
+          );
+        } catch {}
 
         // 2. Hình nền trang đăng nhập
         const authView = document.getElementById('auth-view');
