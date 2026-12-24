@@ -1,0 +1,6 @@
+{
+  "name": "Pawsy Vet & Boutique — Quản Lý Thú Y",
+  "description": "Ứng dụng quản lý thu chi, tồn kho sản phẩm và lịch dịch vụ spa thú y tối giản, phong cách Pet Boutique pastel, lưu trữ Firebase Firestore kèm chế độ demo LocalStorage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
